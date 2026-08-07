@@ -1,0 +1,1 @@
+Paddock Telemetry Lakehouse is a self-hosted, production-style data platform that automatically ingests, validates, reconciles, and transforms telemetry from distributed racing simulator workstations into trusted analytical datasets and operational insights.
