@@ -1,0 +1,3 @@
+polars[rtcompat]
+pyarrow
+minio

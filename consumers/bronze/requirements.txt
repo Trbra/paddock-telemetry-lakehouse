@@ -1,0 +1,4 @@
+confluent-kafka
+minio
+pyarrow
+pydantic

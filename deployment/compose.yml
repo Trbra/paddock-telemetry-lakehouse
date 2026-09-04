@@ -77,6 +77,123 @@ services:
     volumes:
       - redpanda_data:/var/lib/redpanda/data
 
+  api:
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
+
+    ports:
+      - "8000:8000"
+
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDPANDA_BOOTSTRAP: redpanda:9092
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redpanda:
+        condition: service_started
+
+  bronze-consumer:
+    build:
+      context: ..
+      dockerfile: consumers/bronze/Dockerfile
+
+    container_name: paddock-bronze-consumer
+    restart: unless-stopped
+
+    environment:
+      REDPANDA_BOOTSTRAP: redpanda:9092
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+
+    depends_on:
+      - redpanda
+      - minio
+
+  silver-transform:
+    build:
+      context: ..
+      dockerfile: transformations/silver/Dockerfile
+
+    container_name: paddock-silver-transform
+
+    environment:
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+
+    depends_on:
+      - minio
+
+  warehouse-load:
+    build:
+      context: ..
+      dockerfile: transformations/warehouse/Dockerfile
+
+    container_name: paddock-warehouse-load
+
+    environment:
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+
+  results-ingestor:
+    build:
+      context: ..
+      dockerfile: file_ingestor/results/Dockerfile
+
+    container_name: paddock-results-ingestor
+    restart: unless-stopped
+
+    environment:
+      RESULTS_PATH: /results
+      API_URL: http://api:8000
+
+    volumes:
+      - /mnt/acc_results:/results:ro
+
+    depends_on:
+      - api
+
+  results-transform:
+    build:
+      context: ..
+      dockerfile: transformations/results/Dockerfile
+
+    container_name: paddock-results-transform
+
+    environment:
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+
+    depends_on:
+      - minio
+
+  session-reconcile:
+    build:
+      context: ..
+      dockerfile: transformations/reconcile/Dockerfile
+
+    container_name: paddock-session-reconcile
+
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:

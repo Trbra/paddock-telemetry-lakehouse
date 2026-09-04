@@ -8,3 +8,28 @@ logs/
 .pytest_cache/
 .idea/
 .vscode/
+
+# Local databases / agent buffers
+*.db
+*.sqlite
+*.sqlite3
+
+# Local secrets / environment overrides
+.env.*
+!.env.example
+
+# Generated data
+*.parquet
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Test / coverage artifacts
+.coverage
+htmlcov/
+
+# Build artifacts
+dist/
+build/
+*.egg-info/

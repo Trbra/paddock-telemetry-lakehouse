@@ -1,0 +1,4 @@
+polars[rtcompat]
+pyarrow
+minio
+psycopg[binary]
