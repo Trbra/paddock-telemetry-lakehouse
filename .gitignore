@@ -33,3 +33,18 @@ htmlcov/
 dist/
 build/
 *.egg-info/
+
+# SQLite runtime sidecar files
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Agent runtime configuration
+agent_config.json
+
+# Runtime logs
+*.log

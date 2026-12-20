@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 import psycopg
 
@@ -30,82 +30,93 @@ def session_type_matches(
 
 def calculate_score(
     result_session,
-    telemetry_session,
+    candidate,
 ):
-    score = 0.0
+    score = 0
 
-    # Session type match
-    if session_type_matches(
-        result_session["session_type"],
-        telemetry_session["acc_session_type"],
+    # ---------------------------------
+    # 1. Session type match: 50 points
+    # ---------------------------------
+
+    session_type_map = {
+        "FP": 0,
+        "Q": 1,
+        "R": 2,
+    }
+
+    expected_type = session_type_map.get(
+        result_session.get("session_type")
+    )
+
+    if (
+        expected_type is not None
+        and candidate.get("acc_session_type")
+        == expected_type
     ):
-        score += 50.0
+        score += 50
 
-    # Result file should generally arrive after
-    # the live session started.
-    result_time = result_session[
-        "captured_at_utc"
-    ]
+    # ---------------------------------
+    # 2. Time proximity: 35 points
+    # ---------------------------------
 
-    start_time = telemetry_session[
-        "started_at_utc"
-    ]
-
-    end_time = telemetry_session[
-        "ended_at_utc"
-    ]
-
-    if result_time and start_time:
-        if end_time:
-            delta = abs(
-                (
-                    result_time
-                    - end_time
-                ).total_seconds()
-            )
-        else:
-            delta = abs(
-                (
-                    result_time
-                    - start_time
-                ).total_seconds()
-            )
-
-        # Strong time match
-        if delta <= 120:
-            score += 35.0
-
-        elif delta <= 300:
-            score += 25.0
-
-        elif delta <= 900:
-            score += 10.0
-
-    # Lap-count similarity
-    result_laps = (
-        result_session["lap_count"]
-        or 0
+    result_time = (
+        result_session.get("session_time_utc")
+        or result_session.get("captured_at_utc")
     )
 
-    telemetry_laps = (
-        telemetry_session["total_laps"]
-        or 0
+    candidate_time = (
+        candidate.get("ended_at_utc")
+        or candidate.get("started_at_utc")
     )
 
-    if result_laps > 0 and telemetry_laps > 0:
-        difference = abs(
-            result_laps
-            - telemetry_laps
+    if result_time and candidate_time:
+        time_diff_seconds = abs(
+            (
+                result_time
+                - candidate_time
+            ).total_seconds()
         )
 
-        if difference == 0:
-            score += 15.0
+        if time_diff_seconds <= 60:
+            score += 35
 
-        elif difference <= 1:
-            score += 10.0
+        elif time_diff_seconds <= 300:
+            score += 25
 
-        elif difference <= 3:
-            score += 5.0
+        elif time_diff_seconds <= 900:
+            score += 15
+
+        elif time_diff_seconds <= 1800:
+            score += 5
+
+    # ---------------------------------
+    # 3. Lap-count match: 15 points
+    # ---------------------------------
+
+    result_laps = (
+        result_session.get("lap_count")
+    )
+
+    candidate_laps = (
+        candidate.get("total_laps")
+    )
+
+    if (
+        result_laps is not None
+        and candidate_laps is not None
+    ):
+        lap_difference = abs(
+            result_laps - candidate_laps
+        )
+
+        if lap_difference == 0:
+            score += 15
+
+        elif lap_difference == 1:
+            score += 10
+
+        elif lap_difference <= 2:
+            score += 5
 
     return score
 
@@ -121,6 +132,7 @@ def fetch_unmatched_results(conn):
                 result_session_id,
                 session_type,
                 captured_at_utc,
+                session_time_utc,
                 lap_count
             FROM result_session
             WHERE telemetry_session_key IS NULL
@@ -135,6 +147,19 @@ def fetch_candidate_sessions(
     conn,
     result_time,
 ):
+    if result_time is None:
+        return []
+
+    window_start = (
+        result_time
+        - timedelta(minutes=30)
+    )
+
+    window_end = (
+        result_time
+        + timedelta(minutes=30)
+    )
+
     with conn.cursor(
         row_factory=psycopg.rows.dict_row
     ) as cur:
@@ -149,15 +174,13 @@ def fetch_candidate_sessions(
                 total_laps
             FROM fact_session
             WHERE
-                started_at_utc BETWEEN
-                    %s - INTERVAL '30 minutes'
-                    AND
-                    %s + INTERVAL '30 minutes'
+                started_at_utc
+                BETWEEN %s AND %s
             ORDER BY started_at_utc
             """,
             (
-                result_time,
-                result_time,
+                window_start,
+                window_end,
             ),
         )
 
@@ -168,11 +191,18 @@ def reconcile_result(
     conn,
     result_session,
 ):
+    result_time = (
+        result_session.get(
+            "session_time_utc"
+        )
+        or result_session.get(
+            "captured_at_utc"
+        )
+    )
+
     candidates = fetch_candidate_sessions(
         conn,
-        result_session[
-            "captured_at_utc"
-        ],
+        result_time,
     )
 
     scored = []
@@ -200,12 +230,9 @@ def reconcile_result(
 
     best_score, best = scored[0]
 
-    # Require a reasonably strong match.
     if best_score < 60:
         return None, best_score, "unmatched"
 
-    # If two candidates are almost equally good,
-    # don't guess.
     if len(scored) > 1:
         second_score = scored[1][0]
 

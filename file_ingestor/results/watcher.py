@@ -6,7 +6,7 @@ from pathlib import Path
 
 import requests
 from watchdog.events import FileSystemEventHandler
-from watchdog.observers import Observer
+from watchdog.observers.polling import PollingObserver
 
 
 RESULTS_PATH = Path(
@@ -144,7 +144,9 @@ def main():
         exist_ok=True
     )
 
-    observer = Observer()
+    observer = PollingObserver(
+        timeout=2
+    )
 
     observer.schedule(
         ResultsHandler(),

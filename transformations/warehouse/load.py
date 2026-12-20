@@ -26,6 +26,89 @@ client = Minio(
     secure=False,
 )
 
+def load_result_laps(
+    conn,
+    result_laps,
+):
+    if result_laps.is_empty():
+        return
+
+    for row in result_laps.iter_rows(
+        named=True
+    ):
+        result_session_id = row.get(
+            "result_session_id"
+        )
+
+        player_id = row.get(
+            "player_id"
+        )
+
+        driver_name = row.get(
+            "driver_name"
+        )
+
+        if not result_session_id:
+            continue
+
+        driver_key = get_or_create_driver(
+            conn,
+            player_id,
+            driver_name,
+        )
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO fact_result_lap (
+                    result_session_id,
+                    car_id,
+                    driver_key,
+                    lap_number,
+                    lap_time_ms,
+                    is_valid_for_best,
+                    sector_1_ms,
+                    sector_2_ms,
+                    sector_3_ms
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s
+                )
+                ON CONFLICT (
+                    result_session_id,
+                    car_id,
+                    lap_number
+                )
+                DO UPDATE SET
+                    driver_key =
+                        EXCLUDED.driver_key,
+                    lap_time_ms =
+                        EXCLUDED.lap_time_ms,
+                    is_valid_for_best =
+                        EXCLUDED.is_valid_for_best,
+                    sector_1_ms =
+                        EXCLUDED.sector_1_ms,
+                    sector_2_ms =
+                        EXCLUDED.sector_2_ms,
+                    sector_3_ms =
+                        EXCLUDED.sector_3_ms
+                """,
+                (
+                    result_session_id,
+                    row.get("car_id"),
+                    driver_key,
+                    row.get("lap_number"),
+                    row.get("lap_time_ms"),
+                    row.get(
+                        "is_valid_for_best"
+                    ),
+                    row.get("sector_1_ms"),
+                    row.get("sector_2_ms"),
+                    row.get("sector_3_ms"),
+                ),
+            )
+
 def get_or_create_track(
     conn,
     track_external_id,
@@ -174,21 +257,22 @@ def load_result_sessions(
                     entry_count,
                     lap_count,
                     source_filename,
-                    captured_at_utc
+                    captured_at_utc,
+                    session_time_utc
                 )
                 VALUES (
                     %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s
                 )
                 ON CONFLICT (result_session_id)
                 DO UPDATE SET
                     track_key = EXCLUDED.track_key,
                     session_type = EXCLUDED.session_type,
                     best_lap_ms = EXCLUDED.best_lap_ms,
-                    is_wet_session =
-                        EXCLUDED.is_wet_session,
+                    is_wet_session = EXCLUDED.is_wet_session,
                     entry_count = EXCLUDED.entry_count,
-                    lap_count = EXCLUDED.lap_count
+                    lap_count = EXCLUDED.lap_count,
+                    session_time_utc = EXCLUDED.session_time_utc
                 """,
                 (
                     result_session_id,
@@ -205,6 +289,7 @@ def load_result_sessions(
                     row.get("lap_count"),
                     row.get("filename"),
                     row.get("captured_at_utc"),
+                    row.get("session_time_utc"),
                 ),
             )
 
@@ -823,6 +908,11 @@ def main():
                 result_entries,
                 result_drivers,
                 result_sessions,
+            )
+
+            load_result_laps(
+                conn,
+                result_laps,
             )
 
             update_session_lap_counts(

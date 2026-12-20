@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import polars as pl
 from minio import Minio
+from zoneinfo import ZoneInfo
 
 
 MINIO_ENDPOINT = os.getenv(
@@ -37,6 +38,27 @@ client = Minio(
     secure=False,
 )
 
+def parse_result_filename_time(filename):
+    try:
+        timestamp = filename.split("_FP")[0]
+        timestamp = timestamp.split("_Q")[0]
+        timestamp = timestamp.split("_R")[0]
+
+        local_dt = datetime.strptime(
+            timestamp,
+            "%y%m%d_%H%M%S",
+        )
+
+        local_dt = local_dt.replace(
+            tzinfo=ZoneInfo("America/Toronto")
+        )
+
+        return local_dt.astimezone(
+            timezone.utc
+        )
+
+    except Exception:
+        return None
 
 def load_checkpoint():
     try:
@@ -175,6 +197,11 @@ def parse_event(row):
 
         "captured_at_utc":
             row["captured_at_utc"],
+
+        "session_time_utc":
+            parse_result_filename_time(
+                filename
+            ),
 
         "session_type":
             result.get("sessionType"),
